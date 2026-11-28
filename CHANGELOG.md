@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.5] - 2026-11-28
+
+### Fixed
+
+- Valheim 1.0.30 and later: nothing regrew, and the log filled with a NullReferenceException in `OreDeposits.Raise` every frame (#1).
+  The game renamed the property this mod reads a location's or room's name from (`SoftReference.Name` became `.name`), so starting
+  failed, and every frame after tried to work on what was never set up. The name is now read whichever way the game has it: this
+  version runs on 1.0.21 and on 1.0.30/1.0.31. On a copy of the live world on 1.0.31 the first pass counted the same as 0.9.4 on
+  1.0.21, to the number (9480 locations and rooms with 178740 places, 36 treasure chests and 184 creature spawners depleted).
+- If starting fails for any other reason (a later game update), the mod logs one error saying so and does nothing until the server
+  is restarted, instead of an exception on every frame.
+
 ## [0.9.4] - 2026-10-31
 
 ### Added

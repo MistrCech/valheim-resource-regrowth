@@ -40,6 +40,16 @@ namespace ResourceRegrowth
 	*/
 	internal class LocationObjects
 	{
+		// The name of a location's or room's prefab. 1.0.30 renamed SoftReference<T>.Name to .name, so it is read by
+		// reflection: one build runs on 1.0.21 and on 1.0.30 and later.
+		private static readonly System.Reflection.MethodInfo s_prefabName = (typeof(SoftReference<GameObject>).GetProperty("name")
+			?? typeof(SoftReference<GameObject>).GetProperty("Name")).GetGetMethod();
+
+		internal static string PrefabName(SoftReference<GameObject> prefab)
+		{
+			return (string)s_prefabName.Invoke(prefab, null);
+		}
+
 		// One location or room as placed in the world, and the places of what it put there.
 		public class Source
 		{
@@ -155,7 +165,7 @@ namespace ResourceRegrowth
 			{
 				if (location != null && location.m_enable && location.m_prefab.IsValid)
 				{
-					locations[location.m_prefab.Name.GetStableHashCode()] = location;
+					locations[PrefabName(location.m_prefab).GetStableHashCode()] = location;
 				}
 			}
 		}
@@ -362,10 +372,10 @@ namespace ResourceRegrowth
 
 		private bool Listed(ZoneSystem.ZoneLocation location)
 		{
-			int hash = location.m_prefab.Name.GetStableHashCode();
+			int hash = PrefabName(location.m_prefab).GetStableHashCode();
 			if (!listedLocations.TryGetValue(hash, out bool listed))
 			{
-				listedLocations[hash] = listed = listedPatterns.Any(p => p.IsMatch(location.m_prefab.Name));
+				listedLocations[hash] = listed = listedPatterns.Any(p => p.IsMatch(PrefabName(location.m_prefab)));
 			}
 			return listed;
 		}
@@ -588,12 +598,12 @@ namespace ResourceRegrowth
 						if (reading.failed != null)
 						{
 							roomHasSlots[entry.Key] = false;
-							RegrowthPlugin.Log.LogWarning($"LocationObjects: the layout of the room {room.m_prefab.Name} could not be read; its objects are not put back: {reading.failed}");
+							RegrowthPlugin.Log.LogWarning($"LocationObjects: the layout of the room {PrefabName(room.m_prefab)} could not be read; its objects are not put back: {reading.failed}");
 						}
 						else
 						{
 							onLoaded(1);
-							reading.Report($"the layout of the room {room.m_prefab.Name} for {entry.Value.Count} place(s)");
+							reading.Report($"the layout of the room {PrefabName(room.m_prefab)} for {entry.Value.Count} place(s)");
 						}
 					}
 				}
@@ -880,11 +890,11 @@ namespace ResourceRegrowth
 		private IEnumerator ReplayLocation(ZoneSystem.ZoneLocation location, int key, List<ZDO> proxies, Reading reading)
 		{
 			bool listed = Listed(location);
-			int hash = location.m_prefab.Name.GetStableHashCode();
+			int hash = PrefabName(location.m_prefab).GetStableHashCode();
 			GameObject asset = location.m_prefab.Asset;
 			Location component = asset.GetComponent<Location>();
 			Heightmap.Biome biome = component ? component.m_biome : Heightmap.Biome.None;
-			string name = location.m_prefab.Name;
+			string name = PrefabName(location.m_prefab);
 			Vector3 rootPosition = Vector3.zero;
 			Quaternion rootRotation = Quaternion.identity;
 			// SpawnLocation reads the prefab with its root at the origin, and puts it back after.
@@ -1016,7 +1026,7 @@ namespace ResourceRegrowth
 			Room component = asset.GetComponent<Room>();
 			Vector3 origin = component.transform.position;
 			Quaternion inverse = Quaternion.Inverse(component.transform.rotation);
-			string name = room.m_prefab.Name;
+			string name = PrefabName(room.m_prefab);
 			IEnumerator prepare = Prepare(randomSpawns, reading);
 			while (prepare.MoveNext())
 			{

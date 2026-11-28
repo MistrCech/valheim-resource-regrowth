@@ -17,7 +17,7 @@ namespace ResourceRegrowth
 	{
 		public const string GUID = "sarkasticeu.resource_regrowth";
 		public const string PluginName = "Sarkastic.gg Resource Regrowth";
-		public const string PluginVersion = "0.9.4";
+		public const string PluginVersion = "0.9.5";
 
 		internal static ManualLogSource Log;
 		// Whether ZoneSystem.SpawnLocation is patched for zone resets (only at startup, with Zones on), or failed to be.
@@ -29,6 +29,8 @@ namespace ResourceRegrowth
 
 		private Settings settings;
 		private Regrowth regrowth;
+		// Start threw: not tried again until the server restarts.
+		private bool startFailed;
 
 		private void Awake()
 		{
@@ -69,10 +71,21 @@ namespace ResourceRegrowth
 		private void Update()
 		{
 			bool ready = settings.Enabled.Value && WorldReady();
-			if (regrowth == null && ready)
+			if (regrowth == null && ready && !startFailed)
 			{
 				regrowth = new Regrowth(this, settings);
-				regrowth.Start();
+				try
+				{
+					regrowth.Start();
+				}
+				catch (System.Exception e)
+				{
+					// Most likely a game update changed something this version uses. Without this it would fail again every frame.
+					startFailed = true;
+					Log.LogError($"Could not start, so nothing regrows until the server is restarted (a game update may need a new version of this mod): {e}");
+					regrowth.Stop();
+					regrowth = null;
+				}
 			}
 			else if (regrowth != null && !ready)
 			{
