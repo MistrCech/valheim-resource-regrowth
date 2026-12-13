@@ -36,7 +36,12 @@ namespace ResourceRegrowth
 			public float[] levelDelta, smoothDelta;
 			public bool[] modifiedPaint;
 			public Color[] paintMask;
+			// What follows the paint, kept byte for byte: from game 1.0.31 on (version 2) the time of the zone's last snow step, a double.
+			public byte[] tail;
 		}
+
+		// The tail of version 2: TerrainComp.Load reads a double after the paint when the version is 2 or more.
+		public const int SnowTimerBytes = 8;
 
 		public struct Protector
 		{
@@ -51,7 +56,8 @@ namespace ResourceRegrowth
 
 		public static Data Decode(byte[] compressed)
 		{
-			ZPackage pkg = new ZPackage(Utils.Decompress(compressed));
+			byte[] raw = Utils.Decompress(compressed);
+			ZPackage pkg = new ZPackage(raw);
 			Data d = new Data
 			{
 				version = pkg.ReadInt(),
@@ -83,7 +89,25 @@ namespace ResourceRegrowth
 					d.paintMask[i] = new Color(pkg.ReadSingle(), pkg.ReadSingle(), pkg.ReadSingle(), pkg.ReadSingle());
 				}
 			}
+			int end = pkg.GetPos();
+			d.tail = new byte[raw.Length - end];
+			Array.Copy(raw, end, d.tail, 0, d.tail.Length);
 			return d;
+		}
+
+		// Up to 0.9.5 the data of a zone was written back without its tail, which a version-2 record needs: the game's TerrainComp.Load then reads
+		// past the end (EndOfStreamException) and the zone's ground is not rebuilt. True for such a record.
+		public static bool Damaged(Data d)
+		{
+			return d.version == 2 && (d.tail == null || d.tail.Length < SnowTimerBytes);
+		}
+
+		// The tail a damaged record lost: the time of the last snow step is now, so no snow is caught up at once.
+		public static void Repair(Data d, double now)
+		{
+			ZPackage z = new ZPackage();
+			z.Write(now);
+			d.tail = z.GetArray();
 		}
 
 		public static byte[] Encode(Data d)
@@ -114,6 +138,10 @@ namespace ResourceRegrowth
 					pkg.Write(d.paintMask[i].b);
 					pkg.Write(d.paintMask[i].a);
 				}
+			}
+			if (d.tail != null && d.tail.Length > 0)
+			{
+				pkg.m_writer.Write(d.tail);
 			}
 			return Utils.Compress(pkg.GetArray());
 		}

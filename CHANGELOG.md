@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.6] - 2026-12-13
+
+### Fixed
+
+- Valheim 1.0.31 and later: the ground of a zone this mod had stepped back could fail to load (`EndOfStreamException` in
+  `TerrainComp.Load` in the log). From game 1.0.31 on a zone's terrain record ends with the time of its last snow step (a double),
+  and the mod wrote the record back without it. What follows the paint is now kept byte for byte, and once after every start each
+  terrain record is looked at: one that lost those 8 bytes gets them back, with the time set to now, so no snow is caught up at once
+  (with `DryRun` they are only counted; the check yields every 64 records). On a copy of the live world of the day: 124 records,
+  4 damaged and repaired; counted again after the save: none.
+
 ## [0.9.5] - 2026-11-28
 
 ### Fixed

@@ -58,6 +58,8 @@ namespace ResourceRegrowth
 
 		private const float PresenceIntervalSeconds = 10f;
 		private const int ScanBatch = 4096;
+		// Terrain records looked at per frame by the check after a start (RepairTerrain): each is a decompress and a read of the whole record.
+		private const int TerrainCheckBatch = 64;
 		// Location objects decided in one frame, at most about (a source is decided whole in one).
 		private const long SliceMilliseconds = 4;
 
@@ -444,6 +446,8 @@ namespace ResourceRegrowth
 				// For OreDeposits: the copper deposits and silver veins, and the player's building pieces by zone.
 				List<ZDOID> deposits = new List<ZDOID>();
 				Dictionary<Vector2s, List<Vector3>> depositBuilds = new Dictionary<Vector2s, List<Vector3>>();
+				// Every terrain record, once after a start (or once more when a dry run is switched off): see RepairTerrain.
+				List<ZDOID> terrainToCheck = terrainCheck == TerrainCheck.Done || (terrainCheck == TerrainCheck.Counted && dryRun) ? null : new List<ZDOID>();
 
 				// 1. One pass over every object: note player builds and tombstones, collect candidates.
 				zones?.Clear();
@@ -473,6 +477,10 @@ namespace ResourceRegrowth
 					if (OreDeposits.IsDeposit(prefab))
 					{
 						deposits.Add(zdo.m_uid);
+					}
+					if (terrainToCheck != null && prefab == terrainPrefab)
+					{
+						terrainToCheck.Add(zdo.m_uid);
 					}
 					if (generatorPrefabs.Contains(prefab))
 					{
@@ -544,6 +552,20 @@ namespace ResourceRegrowth
 				if (!WorldLoaded())
 				{
 					yield break;
+				}
+				if (terrainToCheck != null)
+				{
+					IEnumerator check = RepairTerrain(terrainToCheck, dryRun);
+					while (check.MoveNext())
+					{
+						EndFrame();
+						yield return null;
+						work.Start();
+						if (!WorldLoaded())
+						{
+							yield break;
+						}
+					}
 				}
 				OreDeposits.Collected(deposits, depositBuilds);
 				// From the objects themselves, so what a restart forgot is found again.
@@ -1318,6 +1340,10 @@ namespace ResourceRegrowth
 			}
 			if (!dryRun)
 			{
+				if (Terrain.Damaged(result))
+				{
+					Terrain.Repair(result, ZNet.instance.GetTimeSeconds());
+				}
 				zdo.Set(ZDOVars.s_TCData, Terrain.Encode(result));
 				state.Forget(stepKey);
 				state.DepletedSince(stepKey, now);
@@ -1327,6 +1353,70 @@ namespace ResourceRegrowth
 		}
 
 		private bool terrainStepped;
+
+		private enum TerrainCheck { NotYet, Counted, Done }
+
+		private TerrainCheck terrainCheck = TerrainCheck.NotYet;
+
+		/*
+			Up to 0.9.5 a stepped zone was written back without the tail of its record (Terrain.Damaged): from game 1.0.31 on the
+			game then fails to load that zone's ground. Once after a start every terrain record is looked at, and a damaged one gets
+			its tail again, as if its snow had last been stepped now. Whatever TerrainEnabled says: the damage is there either way.
+			A dry run only counts them, and they are looked at again once it is switched off. A step yields after each batch.
+		*/
+		private IEnumerator RepairTerrain(List<ZDOID> uids, bool dryRun)
+		{
+			int damaged = 0, failed = 0;
+			double gameNow = ZNet.instance.GetTimeSeconds();
+			for (int i = 0; i < uids.Count; i++)
+			{
+				// Between frames an object can go and its ZDO be used again for another: look it up by its id each time.
+				ZDO zdo = ZDOMan.instance.GetZDO(uids[i]);
+				if (zdo != null)
+				{
+					try
+					{
+						byte[] bytes = zdo.GetByteArray(ZDOVars.s_TCData);
+						if (bytes != null && bytes.Length > 0)
+						{
+							Terrain.Data data = Terrain.Decode(bytes);
+							if (Terrain.Damaged(data))
+							{
+								damaged++;
+								if (!dryRun)
+								{
+									Terrain.Repair(data, gameNow);
+									zdo.Set(ZDOVars.s_TCData, Terrain.Encode(data));
+								}
+								if (damaged <= settings.LogDetailsPerPass.Value)
+								{
+									Vector3 at = zdo.GetPosition();
+									RegrowthPlugin.Log.LogInfo($"{(dryRun ? "Would repair" : "Repaired")} the terrain record of zone {at.x:0},{at.z:0}: it had lost its last {Terrain.SnowTimerBytes} bytes (written by 0.9.5 or older).");
+								}
+							}
+						}
+					}
+					catch (Exception e)
+					{
+						if (failed++ == 0)
+						{
+							RegrowthPlugin.Log.LogWarning($"A terrain record could not be read: {e.GetType().Name}: {e.Message}");
+						}
+					}
+				}
+				if (i % TerrainCheckBatch == TerrainCheckBatch - 1)
+				{
+					yield return null;
+				}
+			}
+			terrainCheck = dryRun ? TerrainCheck.Counted : TerrainCheck.Done;
+			if (damaged > 0 && !dryRun)
+			{
+				terrainStepped = true;
+			}
+			RegrowthPlugin.Log.LogInfo($"Terrain records checked: {uids.Count}, {damaged} damaged{(damaged > 0 ? (dryRun ? " (dry run: would be repaired)" : ", repaired") : "")}"
+				+ (failed > 0 ? $", {failed} could not be read" : "") + ".");
+		}
 
 		private List<Terrain.Protector> ProtectorsNear(Vector3 position)
 		{
